@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AlumiTrade Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Eater&display=swap" rel="stylesheet">
+<style>
+body { font-family: Arial, sans-serif; background:#0f172a; color:#f8fafc; margin:0; padding:0; }
+header { background:#1e293b; padding:1rem; display:flex; justify-content:space-between; align-items:center; }
+button { background:#3b82f6; color:white; padding:.5rem 1rem; border:none; border-radius:.375rem; cursor:pointer; }
+button:hover { background:#2563eb; }
+input { padding:.5rem; border-radius:.375rem; border:none; margin:.25rem 0; }
+.container { padding:2rem; max-width:1200px; margin:auto; }
+.card { background:#1e293b; padding:1rem; border-radius:.5rem; margin:.5rem 0; }
+.flex { display:flex; gap:1rem; }
+.flex-col { display:flex; flex-direction:column; }
+.flex-wrap { display:flex; flex-wrap:wrap; gap:1rem; }
+.table { width:100%; border-collapse:collapse; margin-top:1rem; }
+.table th, .table td { border:1px solid #334155; padding:.5rem; text-align:center; }
+.live-ticker { display:flex; gap:1rem; overflow-x:auto; padding:.5rem; background:#1e293b; margin-bottom:1rem; border-radius:.375rem; }
+.ticker-item { padding:.25rem .5rem; border-radius:.25rem; background:#334155; }
+.hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+<h1>AlumiTrade</h1>
+<div id="auth-buttons">
+<button onclick="showLogin()">Login</button>
+<button onclick="showSignup()">Signup</button>
+</div>
+<div id="user-info" class="hidden">
+<span id="user-email"></span>
+<button onclick="logout()">Logout</button>
+</div>
+</header>
+
+<div class="container">
+
+<div id="auth-forms" class="flex flex-col">
+<div id="signup-form" class="hidden card flex-col">
+<h2>Signup</h2>
+<input type="email" id="signup-email" placeholder="Email">
+<input type="password" id="signup-password" placeholder="Password">
+<input type="email" id="signup-paypal" placeholder="Your PayPal Email">
+<button onclick="signup()">Signup</button>
+</div>
+
+<div id="login-form" class="hidden card flex-col">
+<h2>Login</h2>
+<input type="email" id="login-email" placeholder="Email">
+<input type="password" id="login-password" placeholder="Password">
+<button onclick="login()">Login</button>
+</div>
+</div>
+
+<div id="dashboard" class="hidden">
+<h2>Live Commodity Ticker</h2>
+<div class="live-ticker" id="ticker"></div>
+
+<div class="flex flex-wrap">
+<div class="card flex-col" style="flex:1 1 300px;">
+<h3>Buy/Sell Units</h3>
+<select id="commodity-select"></select>
+<input type="number" id="units" placeholder="Units">
+<input type="number" id="deposit-amount" placeholder="Deposit Amount USD">
+<div class="flex">
+<button onclick="buyUnits()">Buy</button>
+<button onclick="sellUnits()">Sell</button>
+</div>
+<p id="trade-result"></p>
+</div>
+
+<div class="card flex-col" style="flex:1 1 300px;">
+<h3>Portfolio</h3>
+<div id="portfolio"></div>
+</div>
+
+<div class="card flex-col" style="flex:1 1 300px;">
+<h3>Withdraw</h3>
+<input type="number" id="withdraw-amount" placeholder="Amount USD">
+<button onclick="withdraw()">Withdraw</button>
+<p id="withdraw-result"></p>
+</div>
+</div>
+
+<div class="card">
+<h3>Admin Panel</h3>
+<p>Only visible for admin email: brianwesson0@gmail.com</p>
+<div id="admin-panel" class="hidden flex flex-col">
+<select id="admin-commodity"></select>
+<input type="number" id="admin-price" placeholder="New Price">
+<input type="number" id="admin-supply" placeholder="New Supply">
+<button onclick="adminAdjust()">Update Commodity</button>
+<h4>Recent Trades</h4>
+<div id="admin-trades"></div>
+</div>
+</div>
+</div>
+
+<script>
+let token = localStorage.getItem('token');
+let currentUser = localStorage.getItem('currentUser');
+
+function showSignup(){ document.getElementById('signup-form').classList.remove('hidden'); document.getElementById('login-form').classList.add('hidden'); }
+function showLogin(){ document.getElementById('login-form').classList.remove('hidden'); document.getElementById('signup-form').classList.add('hidden'); }
+function logout(){ token=null; currentUser=null; localStorage.removeItem('token'); localStorage.removeItem('currentUser'); location.reload(); }
+
+async function signup(){
+    const email = document.getElementById('signup-email').value;
+    const password = document.getElementById('signup-password').value;
+    const paypal = document.getElementById('signup-paypal').value;
+    const res = await fetch('http://localhost:4500/signup',{
+        method:'POST', headers:{'Content-Type':'application/json'}, 
+        body:JSON.stringify({email,password,paypalEmail:paypal})
+    });
+    const data = await res.json();
+    alert(data.message || data.error);
+}
+
+async function login(){
+    const email = document.getElementById('login-email').value;
+    const password = document.getElementById('login-password').value;
+    const res = await fetch('http://localhost:4500/login',{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({email,password})
+    });
+    const data = await res.json();
+    if(data.token){ 
+        token=data.token; 
+        localStorage.setItem('token', token); 
+        currentUser=email; 
+        localStorage.setItem('currentUser', currentUser);
+        showDashboard(); 
+    } else alert(data.error);
+}
+
+async function showDashboard(){
+    document.getElementById('auth-buttons').classList.add('hidden');
+    document.getElementById('auth-forms').classList.add('hidden');
+    document.getElementById('user-info').classList.remove('hidden');
+    document.getElementById('dashboard').classList.remove('hidden');
+    document.getElementById('user-email').innerText = currentUser;
+
+    await loadCommodities();
+    if(currentUser==='brianwesson0@gmail.com') document.getElementById('admin-panel').classList.remove('hidden');
+    setInterval(loadTicker,2000);
+}
+
+async function loadCommodities(){
+    const res = await fetch('http://localhost:4500/commodities',{headers:{'Authorization': token}});
+    const data = await res.json();
+    const select = document.getElementById('commodity-select');
+    const adminSelect = document.getElementById('admin-commodity');
+    select.innerHTML=''; adminSelect.innerHTML='';
+    for(let sym in data){
+        const opt = document.createElement('option'); 
+        opt.value=sym; 
+        opt.innerText=`${sym} $${data[sym].price.toFixed(10)}`; 
+        select.appendChild(opt);
+        const opt2 = document.createElement('option'); 
+        opt2.value=sym; 
+        opt2.innerText=sym; 
+        adminSelect.appendChild(opt2);
+    }
+    updatePortfolio();
+    loadAdminTrades();
+}
+
+async function loadTicker(){
+    const res = await fetch('http://localhost:4500/commodities',{headers:{'Authorization': token}});
+    const data = await res.json();
+    const tickerDiv = document.getElementById('ticker');
+    tickerDiv.innerHTML='';
+    for(let sym in data){
+        const item = document.createElement('div'); item.classList.add('ticker-item');
+        item.innerText=`${sym} $${data[sym].price.toFixed(10)}`;
+        tickerDiv.appendChild(item);
+    }
+}
+
+async function buyUnits(){
+    const symbol = document.getElementById('commodity-select').value;
+    const units = parseFloat(document.getElementById('units').value);
+    const amount = parseFloat(document.getElementById('deposit-amount').value);
+    if(!amount || !units) { alert("Enter units and amount"); return; }
+    const res = await fetch('http://localhost:4500/buy',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':token},
+        body:JSON.stringify({symbol,units,amount})
+    });
+    const data = await res.json();
+    document.getElementById('trade-result').innerText = data.message || data.error;
+    await loadCommodities();
+}
+
+async function sellUnits(){
+    const symbol = document.getElementById('commodity-select').value;
+    const units = parseFloat(document.getElementById('units').value);
+    if(!units) { alert("Enter units"); return; }
+    const res = await fetch('http://localhost:4500/sell',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':token},
+        body:JSON.stringify({symbol,units})
+    });
+    const data = await res.json();
+    document.getElementById('trade-result').innerText = data.message || data.error;
+    await loadCommodities();
+}
+
+async function updatePortfolio(){
+    const res = await fetch('http://localhost:4500/commodities',{headers:{'Authorization': token}});
+    const data = await res.json();
+    const holdingsRes = await fetch('http://localhost:4500/users',{headers:{'Authorization': token}});
+    const holdingsData = await holdingsRes.json();
+    const userHoldings = holdingsData.holdings || {};
+    let html='';
+    for(let sym in data){
+        html+=`${sym}: ${userHoldings[sym]||0} units<br>`;
+    }
+    document.getElementById('portfolio').innerHTML=html;
+}
+
+async function withdraw(){
+    const amount = parseFloat(document.getElementById('withdraw-amount').value);
+    if(!amount) { alert("Enter amount"); return; }
+    const res = await fetch('http://localhost:4500/withdraw',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':token},
+        body:JSON.stringify({amount})
+    });
+    const data = await res.json();
+    document.getElementById('withdraw-result').innerText = data.success ? "Withdrawal request sent!" : data.error;
+}
+
+async function adminAdjust(){
+    const symbol = document.getElementById('admin-commodity').value;
+    const price = parseFloat(document.getElementById('admin-price').value) || undefined;
+    const supply = parseFloat(document.getElementById('admin-supply').value) || undefined;
+    const res = await fetch('http://localhost:4500/admin/adjust',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':token},
+        body:JSON.stringify({symbol,price,supply})
+    });
+    const data = await res.json();
+    alert(data.message || data.error);
+    await loadCommodities();
+}
+
+async function loadAdminTrades(){
+    if(currentUser!=='brianwesson0@gmail.com') return;
+    const res = await fetch('http://localhost:4500/admin/trades',{headers:{'Authorization':token}});
+    const data = await res.json();
+    const div = document.getElementById('admin-trades');
+    div.innerHTML='';
+    if(Array.isArray(data)){
+        data.slice(-10).reverse().forEach(t=>{
+            div.innerHTML+=`${t.date}: ${t.user} ${t.type} ${t.units} ${t.symbol} @ $${t.price.toFixed(10)}<br>`;
+        });
+    }
+}
+
+// Auto login if token exists
+if(token){ currentUser=localStorage.getItem('currentUser'); showDashboard(); }
+</script>
+</body>
+</html>
